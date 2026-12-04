@@ -9,6 +9,7 @@ import os
 import posixpath
 import re
 import subprocess
+import sys
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -191,6 +192,22 @@ try {
                    check=True, timeout=180, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
+def refresh_split_fields(path):
+    target = str(path.resolve()).replace("'", "''")
+    script = """$ErrorActionPreference='Stop';
+$word=New-Object -ComObject Word.Application;
+$word.Visible=$false; $word.DisplayAlerts=0; $word.AutomationSecurity=3;
+try { $doc=$word.Documents.Open('""" + target + """',$false,$false);
+ try { $doc.Repaginate(); foreach($toc in $doc.TablesOfContents){$toc.Update()};
+  $null=$doc.Fields.Update(); $doc.Save();
+  $doc.ExportAsFixedFormat([IO.Path]::ChangeExtension($doc.FullName,'.pdf'),17);
+ } finally {$doc.Close(0)}
+} finally {$word.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($word)}
+"""
+    encoded = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
+    subprocess.run(['powershell','-NoProfile','-EncodedCommand',encoded],check=True,timeout=180)
+
+
 def selected_files(tracked):
     """Keep canonical repository paths; generated Word never serves as source."""
     files = {name if name in {'README.md', '.github/workflows/ci.yml'} else 'docs/' + name
@@ -200,6 +217,8 @@ def selected_files(tracked):
                  for prefix in EXTRA_PREFIXES) and '历史_修正前/' not in name)
     files.add('AGENTS.md')
     files.add('docs/T22_课程实验报告.md')
+    files.update(name for name in tracked if name.startswith('docs/11_最终提交候选/'))
+    files.add(Path(__file__).with_name('07_生成分报告.py').relative_to(ROOT).as_posix())
     files.update(name for name in tracked if name.startswith('docs/04_设计与控制文件/23_报告插图/'))
     files.update(name for name in tracked if name.startswith('docs/07_AI使用留痕/') and name.endswith('.md'))
     files.update('docs/10_验收证据/19_后端综合验收/' + name for name in ('16_端点专有错误码与拒绝审计增量.md', '18_安全红线负例与凭据持久化修复.md'))
@@ -221,6 +240,7 @@ def main():
     parser.add_argument('--preview', action='store_true', help='Build a clearly marked branch preview')
     parser.add_argument('--refresh-word-fields', action='store_true', help='Use installed Windows Word to cache TOC and page numbers')
     parser.add_argument('--output-dir', type=Path)
+    parser.add_argument('--personal-source', type=Path, help='Personal summary written by student')
     parser.add_argument('--identity-file', type=Path, help='External JSON with student-supplied cover fields')
     parser.add_argument('--evidence-dir', type=Path, help='Verified final course raw evidence directory')
     args = parser.parse_args()
@@ -258,7 +278,7 @@ def main():
     working_links = check_bundled_markdown_links(entries)
     if args.check:
         print(json.dumps({'files': len(files), 'working_local_links': working_links,
-                          'report_sources': len(REPORTS), 'word_reports': 1, 'git_commit': commit}, ensure_ascii=False))
+                          'report_sources': len(REPORTS), 'word_reports': 4, 'git_commit': commit}, ensure_ascii=False))
         return
     if git('status', '--porcelain', '--', *sorted(files)).strip():
         raise SystemExit('Commit selected sources before building.')
@@ -278,21 +298,24 @@ def main():
         target = stage / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-    combined_name = 'docs/T22_课程实验报告.md'
-    source = stage / combined_name
-    source.write_bytes(entries[combined_name])
-    target = source.with_suffix('.docx')
-    subprocess.run(['pandoc', str(source), '-f', 'gfm', '-t', 'docx', '--standalone',
-                    '--resource-path=' + str(source.parent), '-o', str(target)], check=True, cwd=stage)
-    add_report_cover(target, '社区宠物医院门诊病历与护栏规则系统的设计与实现', identity)
-    if args.refresh_word_fields:
-        refresh_word_fields(target)
-    with zipfile.ZipFile(target) as archive:
-        if archive.testzip() or 'word/document.xml' not in archive.namelist():
-            raise RuntimeError('Invalid integrated Word report')
-    entries[target.relative_to(stage).as_posix()] = target.read_bytes()
-    if args.refresh_word_fields:
-        entries[target.with_suffix('.pdf').relative_to(stage).as_posix()] = target.with_suffix('.pdf').read_bytes()
+    if not args.identity_file:
+        raise SystemExit('Supply --identity-file for report covers.')
+    report_dir = stage / '课程报告'
+    command = [sys.executable, str(Path(__file__).with_name('07_生成分报告.py')),
+               '--output-dir', str(report_dir), '--identity-file', str(args.identity_file)]
+    if args.personal_source:
+        command.extend(['--personal-source', str(args.personal_source)])
+    subprocess.run(command, check=True, cwd=ROOT)
+    for target in sorted(report_dir.glob('*.docx')):
+        if args.refresh_word_fields:
+            refresh_split_fields(target)
+        with zipfile.ZipFile(target) as archive:
+            if archive.testzip() or 'word/document.xml' not in archive.namelist():
+                raise RuntimeError('Invalid report: ' + str(target))
+        entries[target.relative_to(stage).as_posix()] = target.read_bytes()
+        pdf = target.with_suffix('.pdf')
+        if pdf.exists():
+            entries[pdf.relative_to(stage).as_posix()] = pdf.read_bytes()
     working_links = check_bundled_markdown_links(entries)
     manifest = {'purpose': 'Review preview' if args.preview else 'Student acceptance candidate',
                 'git_commit': commit, 'branch': branch, 'preview': args.preview,
@@ -300,7 +323,7 @@ def main():
                 'markdown_portability': changes, 'working_local_links': working_links,
                 'cover_fields_supplied': bool(identity),
                 'word_fields_refreshed': args.refresh_word_fields,
-                'word_source': 'Single authored course report with seven chapters and two supporting appendices',
+                'word_source': 'Four topical reports plus optional student-authored personal summary',
                 'files': [{'path': name, 'bytes': len(data), 'sha256': sha(data)}
                           for name, data in sorted(entries.items())]}
     data = (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
