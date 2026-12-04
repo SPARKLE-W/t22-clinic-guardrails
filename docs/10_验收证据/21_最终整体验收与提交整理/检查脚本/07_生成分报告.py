@@ -103,7 +103,7 @@ def main():
         reports.append((args.personal_source,'05_AI时代软件开发个人总结'))
     for source,name in reports:
         target=args.output_dir/(name+'.docx')
-        subprocess.run(['pandoc',str(source),'-f','gfm','-t','docx','--standalone','--toc','--toc-depth=2','--resource-path='+str(source.parent),'-o',str(target)],check=True)
+        subprocess.run(['pandoc',str(source),'-f','gfm','-t','docx','--standalone','--toc','--toc-depth=2','--metadata=toc-title:目录','--resource-path='+str(source.parent),'-o',str(target)],check=True)
         apply_format(target,name[3:],identity)
         print(target)
 
