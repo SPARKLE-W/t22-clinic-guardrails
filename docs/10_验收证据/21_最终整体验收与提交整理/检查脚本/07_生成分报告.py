@@ -1,10 +1,13 @@
 """Generate independent course reports from Markdown sources and optional personal text."""
 import argparse
 import json
+import os
+from shutil import copyfile
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 import subprocess
 from pathlib import Path
 from docx import Document
-from docx.enum.section import WD_SECTION
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -15,8 +18,20 @@ SOURCES = ROOT / 'docs/11_最终提交候选'
 REPORTS = [('02_需求报告.md','01_需求规格说明书'), ('03_设计报告.md','02_系统设计报告'), ('04_测试报告.md','03_系统测试报告'), ('05_AI规格说明.md','04_AI可执行规格说明')]
 
 
-def apply_format(path, title, identity):
+def apply_format(path, title, identity, source, bundle_root):
     doc = Document(path)
+    if bundle_root is not None:
+        for relation in doc.part.rels.values():
+            if relation.reltype != RT.HYPERLINK or not relation.is_external:
+                continue
+            link = urlsplit(relation.target_ref)
+            if link.scheme or link.netloc or not link.path:
+                continue
+            resolved = (source.parent / unquote(link.path)).resolve()
+            if not resolved.is_relative_to(bundle_root) or not resolved.exists():
+                raise ValueError(f'Invalid report link in {source.name}: {relation.target_ref}')
+            target = Path(os.path.relpath(resolved, path.parent)).as_posix()
+            relation._target = urlunsplit(('', '', quote(target, safe='/'), link.query, link.fragment))
     for section in doc.sections:
         section.page_width, section.page_height = Cm(21), Cm(29.7)
         section.top_margin = section.bottom_margin = Cm(2.5)
@@ -50,8 +65,16 @@ def apply_format(path, title, identity):
             para.paragraph_format.first_line_indent = Pt(0)
     for table in doc.tables:
         for index,row in enumerate(table.rows):
+            row_properties = row._tr.get_or_add_trPr()
+            row_properties.append(OxmlElement('w:cantSplit'))
             if index == 0:
-                tag=OxmlElement('w:tblHeader'); row._tr.get_or_add_trPr().append(tag)
+                row_properties.append(OxmlElement('w:tblHeader'))
+            first_cell = row.cells[0]
+            for para in first_cell.paragraphs:
+                if para.text.startswith(('FR-', 'AC-')):
+                    for run in para.runs:
+                        if run.text.startswith(('FR-', 'AC-')):
+                            run.text = run.text.replace('-', '‑', 1)
             for cell in row.cells:
                 for para in cell.paragraphs:
                     para.paragraph_format.first_line_indent=Pt(0)
@@ -81,10 +104,6 @@ def apply_format(path, title, identity):
     for node in list(doc._element.body):
         if node.tag == qn('w:sdt'):
             end._p.addnext(node)
-            heading=OxmlElement('w:p')
-            run=OxmlElement('w:r')
-            text=OxmlElement('w:t');text.text='目　录';run.append(text);heading.append(run)
-            node.addprevious(heading)
             break
     doc.save(path)
 
@@ -94,17 +113,23 @@ def main():
     parser.add_argument('--output-dir',type=Path,required=True)
     parser.add_argument('--identity-file',type=Path,required=True)
     parser.add_argument('--personal-source',type=Path)
+    parser.add_argument('--bundle-root',type=Path)
     args=parser.parse_args()
     identity=json.loads(args.identity_file.read_text(encoding='utf-8-sig'))
     args.output_dir.mkdir(parents=True,exist_ok=True)
-    reports=[(SOURCES / source,name) for source,name in REPORTS]
-    if args.personal_source:
-        if not args.personal_source.is_file(): raise SystemExit('Personal summary file missing')
-        reports.append((args.personal_source,'05_AI时代软件开发个人总结'))
+    bundle_root = args.bundle_root.resolve() if args.bundle_root else None
+    sources = bundle_root / SOURCES.relative_to(ROOT) if bundle_root else SOURCES
+    reports = [(sources / source, name) for source, name in REPORTS]
     for source,name in reports:
         target=args.output_dir/(name+'.docx')
         subprocess.run(['pandoc',str(source),'-f','gfm','-t','docx','--standalone','--toc','--toc-depth=2','--metadata=toc-title:目录','--resource-path='+str(source.parent),'-o',str(target)],check=True)
-        apply_format(target,name[3:],identity)
+        apply_format(target, name[3:], identity, source, bundle_root)
+        print(target)
+    if args.personal_source:
+        if not args.personal_source.is_file() or args.personal_source.suffix.lower() != '.docx':
+            parser.error('--personal-source must be the finalized student DOCX')
+        target = args.output_dir / '05_AI时代软件开发个人总结.docx'
+        copyfile(args.personal_source, target)
         print(target)
 
 if __name__=='__main__':
