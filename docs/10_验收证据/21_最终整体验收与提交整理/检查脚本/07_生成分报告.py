@@ -57,6 +57,13 @@ def apply_format(path, title, identity, source, bundle_root):
             fmt.space_before,fmt.space_after = Pt(12),Pt(6)
             fmt.keep_with_next = True
     for para in doc.paragraphs:
+        if para.style.name in ('Source Code', 'Verbatim'):
+            para.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            para.paragraph_format.first_line_indent = Pt(0)
+            para.paragraph_format.line_spacing = 1.1
+            for run in para.runs:
+                run.font.name = 'Consolas'
+                run.font.size = Pt(9)
         if para.style.name == 'Heading 1' and para.text.startswith(('1. ', '7. 验收对照')):
             para.paragraph_format.page_break_before = True
         if para.text.startswith('表') and len(para.text)<80:
@@ -66,6 +73,12 @@ def apply_format(path, title, identity, source, bundle_root):
             para.alignment = WD_ALIGN_PARAGRAPH.CENTER
             para.paragraph_format.first_line_indent = Pt(0)
     for table in doc.tables:
+        if len(table.columns) == 4 and table.cell(0, 0).text == '操作':
+            table.autofit = False
+            for column, width in zip(table.columns, (2.4, 4.6, 4.3, 4.2)):
+                column.width = Cm(width)
+                for cell in column.cells:
+                    cell.width = Cm(width)
         for index,row in enumerate(table.rows):
             row_properties = row._tr.get_or_add_trPr()
             row_properties.append(OxmlElement('w:cantSplit'))
