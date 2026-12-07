@@ -57,7 +57,7 @@ def apply_format(path, title, identity, source, bundle_root):
             fmt.space_before,fmt.space_after = Pt(12),Pt(6)
             fmt.keep_with_next = True
     for para in doc.paragraphs:
-        if para.text.startswith('1.8 验收对照与复现'):
+        if para.style.name == 'Heading 1' and para.text.startswith(('1. ', '7. 验收对照')):
             para.paragraph_format.page_break_before = True
         if para.text.startswith('表') and len(para.text)<80:
             para.paragraph_format.keep_with_next = True
@@ -124,7 +124,15 @@ def main():
     reports = [(sources / source, name) for source, name in REPORTS]
     for source,name in reports:
         target=args.output_dir/(name+'.docx')
-        subprocess.run(['pandoc',str(source),'-f','gfm','-t','docx','--standalone','--toc','--toc-depth=2','--metadata=toc-title:目录','--resource-path='+str(source.parent),'-o',str(target)],check=True)
+        lines = source.read_text(encoding='utf-8').splitlines()
+        if not lines or not lines[0].startswith('# '):
+            raise ValueError(f'Missing title in {source.name}')
+        # Cover already contains the title. Promote chapters and sections into the two TOC levels.
+        markdown = '\n'.join(lines[1:])
+        subprocess.run(['pandoc','-f','gfm','-t','docx','--standalone','--toc','--toc-depth=2',
+                        '--shift-heading-level-by=-1','--metadata=toc-title:目录',
+                        '--resource-path='+str(source.parent),'-o',str(target)],
+                       input=markdown.encode('utf-8'),check=True)
         apply_format(target, name[3:], identity, source, bundle_root)
         print(target)
     if args.personal_source:
