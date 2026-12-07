@@ -238,12 +238,16 @@ def main():
     mode.add_argument('--frozen-submission', action='store_true', help='Package a verified commit and record pending main synchronization')
     parser.add_argument('--refresh-word-fields', action='store_true', help='Use installed Windows Word to cache TOC and page numbers')
     parser.add_argument('--output-dir', type=Path)
+    parser.add_argument('--archive-root', default='T22', help='Single top-level directory in the ZIP')
     parser.add_argument('--personal-source', type=Path, help='Personal summary written by student')
     parser.add_argument('--personal-pdf', type=Path, help='Preserve the existing student PDF byte for byte')
     parser.add_argument('--identity-file', type=Path, help='External JSON with student-supplied cover fields')
     parser.add_argument('--evidence-dir', type=Path, help='Verified final course raw evidence directory')
     parser.add_argument('--control-evidence-dir', type=Path, help='Synthetic compiler and verification outputs')
     args = parser.parse_args()
+    if (args.archive_root in ('', '.', '..') or args.archive_root.endswith((' ', '.'))
+            or re.search(r'[<>:"/\\|?*\x00-\x1f]', args.archive_root)):
+        parser.error('--archive-root must be one valid Windows directory name')
     identity = json.loads(args.identity_file.read_text(encoding='utf-8-sig')) if args.identity_file else {}
     if not isinstance(identity, dict) or any(not isinstance(v, str) or not v.strip() for v in identity.values()):
         raise SystemExit('Cover identity must be a JSON object of nonempty text fields.')
@@ -356,11 +360,11 @@ def main():
     target = output / (tag + '.zip')
     with zipfile.ZipFile(target, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for name, data in sorted(entries.items()):
-            archive.writestr('T22/' + name, data)
+            archive.writestr(args.archive_root + '/' + name, data)
     with zipfile.ZipFile(target) as archive:
         assert archive.testzip() is None
         for name, data in entries.items():
-            assert sha(archive.read('T22/' + name)) == sha(data)
+            assert sha(archive.read(args.archive_root + '/' + name)) == sha(data)
     print(json.dumps({'path': str(target), 'git_commit': commit, 'files': len(entries),
                       'bytes': target.stat().st_size, 'sha256': sha(target.read_bytes())}, ensure_ascii=False))
 

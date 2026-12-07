@@ -3,7 +3,7 @@ import argparse
 import json
 import os
 from shutil import copyfile
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 import subprocess
 from pathlib import Path
 from docx import Document
@@ -31,7 +31,11 @@ def apply_format(path, title, identity, source, bundle_root):
             if not resolved.is_relative_to(bundle_root) or not resolved.exists():
                 raise ValueError(f'Invalid report link in {source.name}: {relation.target_ref}')
             target = Path(os.path.relpath(resolved, path.parent)).as_posix()
-            relation._target = urlunsplit(('', '', quote(target, safe='/'), link.query, link.fragment))
+            # Word passes local addresses through Windows file-URL handling.
+            # Keep Unicode literal so Office does not escape its percent-encoded bytes again.
+            target = (target.replace('%', '%25').replace(' ', '%20')
+                            .replace('#', '%23').replace('?', '%3F'))
+            relation._target = urlunsplit(('', '', target, link.query, link.fragment))
     for section in doc.sections:
         section.page_width, section.page_height = Cm(21), Cm(29.7)
         section.top_margin = section.bottom_margin = Cm(2.5)
