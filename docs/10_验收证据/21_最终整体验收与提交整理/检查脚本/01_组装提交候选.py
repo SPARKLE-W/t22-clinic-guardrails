@@ -19,7 +19,10 @@ from urllib.parse import unquote
 ROOT = Path(__file__).resolve().parents[4]
 EXTRAS = [
     'README.md', '00_作业导航.md', '.github/workflows/ci.yml',
-    '01_T22要求核对与验收清单.md', '03_需求规格说明书.md',
+    '01_T22要求核对与验收清单.md', '02_T22完成流程与人机任务分工.md', '03_需求规格说明书.md',
+    '00_来源摘录/03_需规规范调研与审查口径.md',
+    '00_来源摘录/04_课堂需规讲解_原文定位与审查口径.md',
+    '10_验收证据/19_后端综合验收/07_隔离MySQL重启持久性实测.md',
     '04_设计与控制文件/01_控制文件格式与生成校验设计.md',
     '04_设计与控制文件/09_治理运行接入与账号基础.md',
     '04_设计与控制文件/16_告警队列投递与恢复.md',
@@ -235,11 +238,16 @@ def main():
     mode.add_argument('--frozen-submission', action='store_true', help='Package a verified commit and record pending main synchronization')
     parser.add_argument('--refresh-word-fields', action='store_true', help='Use installed Windows Word to cache TOC and page numbers')
     parser.add_argument('--output-dir', type=Path)
+    parser.add_argument('--archive-root', default='T22', help='Single top-level directory in the ZIP')
     parser.add_argument('--personal-source', type=Path, help='Personal summary written by student')
+    parser.add_argument('--personal-pdf', type=Path, help='Preserve the existing student PDF byte for byte')
     parser.add_argument('--identity-file', type=Path, help='External JSON with student-supplied cover fields')
     parser.add_argument('--evidence-dir', type=Path, help='Verified final course raw evidence directory')
     parser.add_argument('--control-evidence-dir', type=Path, help='Synthetic compiler and verification outputs')
     args = parser.parse_args()
+    if (args.archive_root in ('', '.', '..') or args.archive_root.endswith((' ', '.'))
+            or re.search(r'[<>:"/\\|?*\x00-\x1f]', args.archive_root)):
+        parser.error('--archive-root must be one valid Windows directory name')
     identity = json.loads(args.identity_file.read_text(encoding='utf-8-sig')) if args.identity_file else {}
     if not isinstance(identity, dict) or any(not isinstance(v, str) or not v.strip() for v in identity.values()):
         raise SystemExit('Cover identity must be a JSON object of nonempty text fields.')
@@ -287,6 +295,9 @@ def main():
         raise SystemExit('Commit selected sources before building.')
     if branch != 'main' and not (args.preview or args.frozen_submission):
         raise SystemExit('Use merged main or explicitly record --frozen-submission.')
+    if args.personal_pdf and (not args.personal_source or not args.personal_pdf.is_file()
+                              or args.personal_pdf.suffix.lower() != '.pdf'):
+        parser.error('--personal-pdf requires the existing PDF and its matching student DOCX')
     if not args.preview and not (args.personal_source and args.refresh_word_fields):
         parser.error('Submission requires a student DOCX and refreshed Word/PDF reports.')
     if args.output_dir is None or args.output_dir.resolve().drive.lower() not in ('d:', 'e:'):
@@ -313,7 +324,10 @@ def main():
         command.extend(['--personal-source', str(args.personal_source)])
     subprocess.run(command, check=True, cwd=ROOT)
     for target in sorted(report_dir.glob('*.docx')):
-        if args.refresh_word_fields:
+        personal = target.name == '05_AI时代软件开发个人总结.docx'
+        if personal and args.personal_pdf:
+            target.with_suffix('.pdf').write_bytes(args.personal_pdf.read_bytes())
+        elif args.refresh_word_fields:
             refresh_split_fields(target)
         with zipfile.ZipFile(target) as archive:
             if archive.testzip() or 'word/document.xml' not in archive.namelist():
@@ -337,6 +351,7 @@ def main():
                 'word_fields_refreshed': args.refresh_word_fields,
                 'word_source': 'Four topical reports and, when supplied, the student-authored DOCX',
                 'personal_source_sha256': sha(args.personal_source.read_bytes()) if args.personal_source else None,
+                'preserved_personal_pdf_sha256': sha(args.personal_pdf.read_bytes()) if args.personal_pdf else None,
                 'files': [{'path': name, 'bytes': len(data), 'sha256': sha(data)}
                           for name, data in sorted(entries.items())]}
     data = (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
@@ -345,11 +360,11 @@ def main():
     target = output / (tag + '.zip')
     with zipfile.ZipFile(target, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for name, data in sorted(entries.items()):
-            archive.writestr('T22/' + name, data)
+            archive.writestr(args.archive_root + '/' + name, data)
     with zipfile.ZipFile(target) as archive:
         assert archive.testzip() is None
         for name, data in entries.items():
-            assert sha(archive.read('T22/' + name)) == sha(data)
+            assert sha(archive.read(args.archive_root + '/' + name)) == sha(data)
     print(json.dumps({'path': str(target), 'git_commit': commit, 'files': len(entries),
                       'bytes': target.stat().st_size, 'sha256': sha(target.read_bytes())}, ensure_ascii=False))
 

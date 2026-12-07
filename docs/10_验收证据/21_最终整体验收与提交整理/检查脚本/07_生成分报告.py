@@ -3,7 +3,7 @@ import argparse
 import json
 import os
 from shutil import copyfile
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 import subprocess
 from pathlib import Path
 from docx import Document
@@ -31,7 +31,11 @@ def apply_format(path, title, identity, source, bundle_root):
             if not resolved.is_relative_to(bundle_root) or not resolved.exists():
                 raise ValueError(f'Invalid report link in {source.name}: {relation.target_ref}')
             target = Path(os.path.relpath(resolved, path.parent)).as_posix()
-            relation._target = urlunsplit(('', '', quote(target, safe='/'), link.query, link.fragment))
+            # Word passes local addresses through Windows file-URL handling.
+            # Keep Unicode literal so Office does not escape its percent-encoded bytes again.
+            target = (target.replace('%', '%25').replace(' ', '%20')
+                            .replace('#', '%23').replace('?', '%3F'))
+            relation._target = urlunsplit(('', '', target, link.query, link.fragment))
     for section in doc.sections:
         section.page_width, section.page_height = Cm(21), Cm(29.7)
         section.top_margin = section.bottom_margin = Cm(2.5)
@@ -57,7 +61,14 @@ def apply_format(path, title, identity, source, bundle_root):
             fmt.space_before,fmt.space_after = Pt(12),Pt(6)
             fmt.keep_with_next = True
     for para in doc.paragraphs:
-        if para.text.startswith('1.8 验收对照与复现'):
+        if para.style.name in ('Source Code', 'Verbatim'):
+            para.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            para.paragraph_format.first_line_indent = Pt(0)
+            para.paragraph_format.line_spacing = 1.1
+            for run in para.runs:
+                run.font.name = 'Consolas'
+                run.font.size = Pt(9)
+        if para.style.name == 'Heading 1' and para.text.startswith(('1. ', '7. 验收对照')):
             para.paragraph_format.page_break_before = True
         if para.text.startswith('表') and len(para.text)<80:
             para.paragraph_format.keep_with_next = True
@@ -66,6 +77,12 @@ def apply_format(path, title, identity, source, bundle_root):
             para.alignment = WD_ALIGN_PARAGRAPH.CENTER
             para.paragraph_format.first_line_indent = Pt(0)
     for table in doc.tables:
+        if len(table.columns) == 4 and table.cell(0, 0).text == '操作':
+            table.autofit = False
+            for column, width in zip(table.columns, (2.4, 4.6, 4.3, 4.2)):
+                column.width = Cm(width)
+                for cell in column.cells:
+                    cell.width = Cm(width)
         for index,row in enumerate(table.rows):
             row_properties = row._tr.get_or_add_trPr()
             row_properties.append(OxmlElement('w:cantSplit'))
@@ -124,7 +141,15 @@ def main():
     reports = [(sources / source, name) for source, name in REPORTS]
     for source,name in reports:
         target=args.output_dir/(name+'.docx')
-        subprocess.run(['pandoc',str(source),'-f','gfm','-t','docx','--standalone','--toc','--toc-depth=2','--metadata=toc-title:目录','--resource-path='+str(source.parent),'-o',str(target)],check=True)
+        lines = source.read_text(encoding='utf-8').splitlines()
+        if not lines or not lines[0].startswith('# '):
+            raise ValueError(f'Missing title in {source.name}')
+        # Cover already contains the title. Promote chapters and sections into the two TOC levels.
+        markdown = '\n'.join(lines[1:])
+        subprocess.run(['pandoc','-f','gfm','-t','docx','--standalone','--toc','--toc-depth=2',
+                        '--shift-heading-level-by=-1','--metadata=toc-title:目录',
+                        '--resource-path='+str(source.parent),'-o',str(target)],
+                       input=markdown.encode('utf-8'),check=True)
         apply_format(target, name[3:], identity, source, bundle_root)
         print(target)
     if args.personal_source:

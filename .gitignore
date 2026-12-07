@@ -43,6 +43,9 @@ Thumbs.db
 !/docs/04_设计与控制文件/23_报告插图/02_数据与历史.png
 !/docs/04_设计与控制文件/23_报告插图/03_临床提交时序.png
 
+# Generated submission package archives stay out of the repository
+/docs/11_最终提交候选/包体/
+
 # Retain the latest regression evidence and version-control evidence
 !/docs/10_验收证据/09_接诊归属与读取权限/原始结果/
 /docs/10_验收证据/09_接诊归属与读取权限/原始结果/*
@@ -113,7 +116,6 @@ Thumbs.db
 
 !/docs/10_验收证据/19_后端综合验收/原始结果/
 /docs/10_验收证据/19_后端综合验收/原始结果/*
-/docs/docs/11_最终提交候选/包体/
 !/docs/10_验收证据/19_后端综合验收/原始结果/coverage_full_01.txt
 !/docs/10_验收证据/19_后端综合验收/原始结果/coverage_report_01.txt
 !/docs/10_验收证据/19_后端综合验收/原始结果/code_scale_01.json
