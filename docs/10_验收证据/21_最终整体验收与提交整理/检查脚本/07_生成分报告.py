@@ -57,6 +57,8 @@ def apply_format(path, title, identity, source, bundle_root):
             fmt.space_before,fmt.space_after = Pt(12),Pt(6)
             fmt.keep_with_next = True
     for para in doc.paragraphs:
+        if para.text.startswith('1.8 验收对照与复现'):
+            para.paragraph_format.page_break_before = True
         if para.text.startswith('表') and len(para.text)<80:
             para.paragraph_format.keep_with_next = True
             para.paragraph_format.first_line_indent = Pt(0)
