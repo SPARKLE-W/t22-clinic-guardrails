@@ -213,7 +213,7 @@ def selected_files(tracked):
     files.update(name for name in tracked if any(name.startswith('docs/' + prefix)
                  for prefix in EXTRA_PREFIXES) and '历史_修正前/' not in name)
     files.add('AGENTS.md')
-    files.update(name for name in tracked if name.startswith('docs/11_最终提交候选/') and not name.endswith('06_个人总结写作素材.md'))
+    files.update(name for name in tracked if name.startswith('docs/11_最终提交候选/'))
     files.add(Path(__file__).with_name('07_生成分报告.py').relative_to(ROOT).as_posix())
     files.update(name for name in tracked if name.startswith('docs/04_设计与控制文件/23_报告插图/'))
     files.update(name for name in tracked if name.startswith('docs/07_AI使用留痕/') and name.endswith('.md'))
